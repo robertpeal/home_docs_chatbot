@@ -1,0 +1,9 @@
+streamlit
+langchain-community
+langchain-ollama
+langchain-openai
+langchain-core
+langchain-text-splitters
+faiss-cpu
+pypdf
+python-dotenv
