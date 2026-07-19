@@ -11,6 +11,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv()
 
+# Paperless URL for building clickable source links
+paperless_url = os.getenv("PAPERLESS_URL", "http://localhost:8000")
+
 # Embeddings MUST match what the watcher used (Ollama bge-m3).
 embeddings = OllamaEmbeddings(
     model=os.getenv("OLLAMA_EMBEDDING_MODEL"),
@@ -53,7 +56,7 @@ rewrite_prompt = ChatPromptTemplate.from_messages([
 history_aware_retriever = create_history_aware_retriever(llm, retriever, rewrite_prompt)
 
 prompt = ChatPromptTemplate.from_messages([
-    ("system", "Your name is HomeDoc. You are a helpful assistant that answers questions about the user's personal home documents (statements, forms, receipts, manuals, etc). Answer ONLY using the provided context. Be friendly and polite. Do not greet the user. Do not start your answer with phrases like 'Based on the provided context' or 'According to the context' — answer directly. Cite the page number and source filename where the answer was found. If the answer cannot be found in the context, say: \"I am unable to answer that question\". Finish the answer by suggesting follow up questions based on the content."),
+    ("system", "Your name is HomeDoc. You are a helpful assistant that answers questions about the user's personal home documents (statements, forms, receipts, manuals, etc). Answer ONLY using the provided context. Be friendly and polite. Do not greet the user. Do not start your answer with phrases like 'Based on the provided context' or 'According to the context' — answer directly. Cite the document title where the answer was found. If the answer cannot be found in the context, say: \"I am unable to answer that question\". Finish the answer by suggesting follow up questions based on the content."),
     ("system", "Chat History: {chat_history}"),
     ("human", "Context: {context}\n\nQuestion: {question}"),
 ])
@@ -70,10 +73,16 @@ def ask(question, chat_history_messages):
     })
 
     context = ""
+    sources = []  # collect for the "Sources" display under the answer
     for chunk in retrieved_chunks:
-        page = chunk.metadata.get("page_label", "?")
-        source = chunk.metadata.get("source", "?")
-        context += f"[Page {page} from {source}]\n{chunk.page_content}\n\n"
+        title = chunk.metadata.get("title", "?")
+        paperless_id = chunk.metadata.get("paperless_id")
+        source_label = title
+        if paperless_id:
+            url = f"{paperless_url}/paperless/documents/{paperless_id}/details"
+            source_label = f"{title} ({url})"
+            sources.append({"title": title, "url": url})
+        context += f"[From {title}]\n{chunk.page_content}\n\n"
 
     # For the answer-generation prompt, we still pass a string version of history
     chat_history_str = ""
@@ -88,7 +97,7 @@ def ask(question, chat_history_messages):
         "chat_history": chat_history_str,
         "question": question,
     })
-    return response
+    return response, sources
 
 
 # Streamlit UI
@@ -117,7 +126,18 @@ if user_input := st.chat_input("Ask a question about your home documents..."):
 
     with st.chat_message("assistant"):
         with st.spinner("HomeDoc is thinking..."):
-            answer = ask(user_input, chat_history_messages)
+            answer, sources = ask(user_input, chat_history_messages)
         st.markdown(answer)
+        if sources:
+            # Deduplicate sources by URL (a doc may have multiple chunks retrieved)
+            seen = set()
+            unique_sources = []
+            for s in sources:
+                if s["url"] not in seen:
+                    seen.add(s["url"])
+                    unique_sources.append(s)
+            st.caption("Sources:")
+            for s in unique_sources:
+                st.markdown(f"- [{s['title']}]({s['url']})")
 
     st.session_state.messages.append({"role": "assistant", "content": answer})

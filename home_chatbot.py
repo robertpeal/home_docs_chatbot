@@ -13,6 +13,9 @@ from dotenv import load_dotenv
 load_dotenv()
 print('finished importing')
 
+# Paperless URL for building clickable source links
+paperless_url = os.getenv("PAPERLESS_URL", "http://localhost:8000")
+
 # LLM Settings
 provider = os.getenv("PROVIDER")
 provider = provider.upper()
@@ -63,7 +66,7 @@ rewrite_prompt = ChatPromptTemplate.from_messages([
 history_aware_retriever = create_history_aware_retriever(llm, retriever, rewrite_prompt)
 
 prompt = ChatPromptTemplate.from_messages([
-    ("system", "Your name is HomeDoc. You are a helpful assistant that answers questions about the user's personal home documents (statements, forms, receipts, manuals, etc). Answer ONLY using the provided context. Be friendly and polite. Do not greet the user. Do not start your answer with phrases like 'Based on the provided context' or 'According to the context' — answer directly. Cite the page number where the answer was found. If the answer cannot be found in the context, say: \"I am unable to answer that question\". Finish the answer by suggesting follow up questions based on the content."),
+    ("system", "Your name is HomeDoc. You are a helpful assistant that answers questions about the user's personal home documents (statements, forms, receipts, manuals, etc). Answer ONLY using the provided context. Be friendly and polite. Do not greet the user. Do not start your answer with phrases like 'Based on the provided context' or 'According to the context' — answer directly. Cite the document title where the answer was found. If the answer cannot be found in the context, say: \"I am unable to answer that question\". Finish the answer by suggesting follow up questions based on the content."),
     ("system", "Chat History: {chat_history}"),
     ("human", "Context: {context}\n\nQuestion: {question}"),
 ])
@@ -80,10 +83,16 @@ def ask(question, chat_history_messages):
     })
 
     context = ""
+    sources = []  # collect for display under the answer
     for chunk in retrieved_chunks:
-        page = chunk.metadata.get("page_label", "?")
-        source = chunk.metadata.get("source", "?")
-        context += f"[Page {page} from {source}]\n{chunk.page_content}\n\n"
+        title = chunk.metadata.get("title", "?")
+        paperless_id = chunk.metadata.get("paperless_id")
+        source_label = title
+        if paperless_id:
+            url = f"{paperless_url}/paperless/documents/{paperless_id}/details"
+            source_label = f"{title} ({url})"
+            sources.append({"title": title, "url": url})
+        context += f"[From {title}]\n{chunk.page_content}\n\n"
 
     # For the answer-generation prompt, we still pass a string version of history
     chat_history_str = ""
@@ -98,7 +107,7 @@ def ask(question, chat_history_messages):
         "chat_history": chat_history_str,
         "question": question,
     })
-    return response
+    return response, sources
 
 chat_history_messages = []
 
@@ -113,7 +122,7 @@ while True:
     if not question.strip():
         continue
 
-    answer = ask(question, chat_history_messages)
+    answer, sources = ask(question, chat_history_messages)
 
     chat_history_messages.append(HumanMessage(content=question))
     chat_history_messages.append(AIMessage(content=answer))
@@ -122,6 +131,17 @@ while True:
     print("=" * 80)
     print("\n")
     print(answer)
+    if sources:
+        # Deduplicate sources by URL
+        seen = set()
+        unique_sources = []
+        for s in sources:
+            if s["url"] not in seen:
+                seen.add(s["url"])
+                unique_sources.append(s)
+        print("\nSources:")
+        for s in unique_sources:
+            print(f"  - {s['title']}: {s['url']}")
     print("\n")
     print("=" * 80)
     print("\n")

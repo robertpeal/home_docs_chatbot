@@ -7,5 +7,5 @@ langchain-text-splitters
 langchain
 langchain-classic
 faiss-cpu
-pypdf
 python-dotenv
+requests
