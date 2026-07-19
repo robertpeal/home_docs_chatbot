@@ -83,16 +83,15 @@ def ask(question, chat_history_messages):
     })
 
     context = ""
-    sources = []  # collect for display under the answer
-    for chunk in retrieved_chunks:
+    sources = []  # will hold only the top (most relevant) source link
+    for i, chunk in enumerate(retrieved_chunks):
         title = chunk.metadata.get("title", "?")
         paperless_id = chunk.metadata.get("paperless_id")
-        source_label = title
-        if paperless_id:
-            url = f"{paperless_url}/paperless/api/documents/{paperless_id}/preview/"
-            source_label = f"{title} ({url})"
-            sources.append({"title": title, "url": url})
         context += f"[From {title}]\n{chunk.page_content}\n\n"
+        # Only build a link for the first (most relevant) chunk
+        if i == 0 and paperless_id:
+            url = f"{paperless_url}/paperless/api/documents/{paperless_id}/preview/"
+            sources.append({"title": title, "url": url})
 
     # For the answer-generation prompt, we still pass a string version of history
     chat_history_str = ""

@@ -73,16 +73,15 @@ def ask(question, chat_history_messages):
     })
 
     context = ""
-    sources = []  # collect for the "Sources" display under the answer
-    for chunk in retrieved_chunks:
+    sources = []  # will hold only the top (most relevant) source link
+    for i, chunk in enumerate(retrieved_chunks):
         title = chunk.metadata.get("title", "?")
         paperless_id = chunk.metadata.get("paperless_id")
-        source_label = title
-        if paperless_id:
-            url = f"{paperless_url}/paperless/api/documents/{paperless_id}/preview/"
-            source_label = f"{title} ({url})"
-            sources.append({"title": title, "url": url})
         context += f"[From {title}]\n{chunk.page_content}\n\n"
+        # Only build a link for the first (most relevant) chunk
+        if i == 0 and paperless_id:
+            url = f"{paperless_url}/paperless/api/documents/{paperless_id}/preview/"
+            sources.append({"title": title, "url": url})
 
     # For the answer-generation prompt, we still pass a string version of history
     chat_history_str = ""
@@ -129,15 +128,8 @@ if user_input := st.chat_input("Ask a question about your home documents..."):
             answer, sources = ask(user_input, chat_history_messages)
         st.markdown(answer)
         if sources:
-            # Deduplicate sources by URL (a doc may have multiple chunks retrieved)
-            seen = set()
-            unique_sources = []
+            st.caption("Source:")
             for s in sources:
-                if s["url"] not in seen:
-                    seen.add(s["url"])
-                    unique_sources.append(s)
-            st.caption("Sources:")
-            for s in unique_sources:
                 st.markdown(f"- [{s['title']}]({s['url']})")
 
     st.session_state.messages.append({"role": "assistant", "content": answer})
