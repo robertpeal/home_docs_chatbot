@@ -4,6 +4,8 @@ langchain-ollama
 langchain-openai
 langchain-core
 langchain-text-splitters
+langchain
+langchain-classic
 faiss-cpu
 pypdf
 python-dotenv
