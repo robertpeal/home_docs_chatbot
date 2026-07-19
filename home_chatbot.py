@@ -2,8 +2,10 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
 from langchain_ollama import OllamaEmbeddings, ChatOllama
-from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.messages import HumanMessage, AIMessage
+from langchain.chains import create_history_aware_retriever
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 import os
 from pathlib import Path
@@ -50,6 +52,16 @@ else:
 
 retriever = vector_db.as_retriever(search_kwargs={"k": 5})
 
+# History-aware retriever: rewrites follow-up questions into standalone ones
+# using chat history, so retrieval can find the right chunks even for vague
+# follow-ups like "yes what is the balance".
+rewrite_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Given the chat history and the latest user question, rewrite it as a standalone question that can be understood without the chat history. Do NOT answer the question - just rewrite it. If the question is already standalone, return it unchanged."),
+    MessagesPlaceholder("chat_history"),
+    ("human", "{input}"),
+])
+history_aware_retriever = create_history_aware_retriever(llm, retriever, rewrite_prompt)
+
 prompt = ChatPromptTemplate.from_messages([
     ("system", "Your name is HomeDoc. You are a helpful assistant that answers questions about the user's personal home documents (statements, forms, receipts, manuals, etc). Answer ONLY using the provided context. Be friendly and polite. Do not greet the user. Do not start your answer with phrases like 'Based on the provided context' or 'According to the context' — answer directly. Cite the page number where the answer was found. If the answer cannot be found in the context, say: \"I am unable to answer that question\". Finish the answer by suggesting follow up questions based on the content."),
     ("system", "Chat History: {chat_history}"),
@@ -59,8 +71,13 @@ prompt = ChatPromptTemplate.from_messages([
 chain = prompt | llm | StrOutputParser()
 
 
-def ask(question, chat_history=""):
-    retrieved_chunks = retriever.invoke(question)
+def ask(question, chat_history_messages):
+    # Use the history-aware retriever: it rewrites the follow-up using history,
+    # then retrieves relevant chunks based on the rewritten question.
+    retrieved_chunks = history_aware_retriever.invoke({
+        "input": question,
+        "chat_history": chat_history_messages,
+    })
 
     context = ""
     for chunk in retrieved_chunks:
@@ -68,14 +85,22 @@ def ask(question, chat_history=""):
         source = chunk.metadata.get("source", "?")
         context += f"[Page {page} from {source}]\n{chunk.page_content}\n\n"
 
+    # For the answer-generation prompt, we still pass a string version of history
+    chat_history_str = ""
+    for m in chat_history_messages:
+        if isinstance(m, HumanMessage):
+            chat_history_str += f"User: {m.content}\n"
+        else:
+            chat_history_str += f"Assistant: {m.content}\n"
+
     response = chain.invoke({
         "context": context,
-        "chat_history": chat_history,
+        "chat_history": chat_history_str,
         "question": question,
     })
     return response
 
-chat_history = ""
+chat_history_messages = []
 
 print("\n")
 print("Hello! I'm HomeDoc, your home documents assistant. Ask me anything about your indexed documents.\n")
@@ -88,12 +113,10 @@ while True:
     if not question.strip():
         continue
 
-    answer = ask(question, chat_history)
+    answer = ask(question, chat_history_messages)
 
-    chat_history += f"""
-    User: {question}
-    Assistant: {answer}
-    """
+    chat_history_messages.append(HumanMessage(content=question))
+    chat_history_messages.append(AIMessage(content=answer))
 
     print("\n")
     print("=" * 80)
