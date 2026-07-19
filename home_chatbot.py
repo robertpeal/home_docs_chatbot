@@ -89,7 +89,7 @@ def ask(question, chat_history_messages):
         paperless_id = chunk.metadata.get("paperless_id")
         source_label = title
         if paperless_id:
-            url = f"{paperless_url}/paperless/documents/{paperless_id}/details"
+            url = f"{paperless_url}/paperless/api/documents/{paperless_id}/preview/"
             source_label = f"{title} ({url})"
             sources.append({"title": title, "url": url})
         context += f"[From {title}]\n{chunk.page_content}\n\n"
