@@ -73,6 +73,15 @@ prompt = ChatPromptTemplate.from_messages([
 
 chain = prompt | llm | StrOutputParser()
 
+# ---------------------------------------------------------------------------
+# Query distillation prompt (used by the "distill" pipeline below).
+# ---------------------------------------------------------------------------
+distill_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Extract only the key nouns and verbs from the user's question that are relevant for semantic document search. Remove conversational filler, question words, and pronouns. Return ONLY the keywords as a short phrase, nothing else."),
+    ("human", "{question}"),
+])
+distill_chain = distill_prompt | llm | StrOutputParser()
+
 
 def ask(question, chat_history_messages):
     # Use the history-aware retriever: it rewrites the follow-up using history,
@@ -108,10 +117,55 @@ def ask(question, chat_history_messages):
     })
     return response, sources
 
+
+def ask_distill(question, chat_history_messages):
+    # Stage 1: Distill the question to keywords for retrieval.
+    distilled = distill_chain.invoke({"question": question}).strip()
+    print(f"[distill] '{question}' -> '{distilled}'")
+
+    # Stage 2: Retrieve using the distilled query.
+    retrieved_chunks = history_aware_retriever.invoke({
+        "input": distilled,
+        "chat_history": chat_history_messages,
+    })
+
+    context = ""
+    sources = []
+    for i, chunk in enumerate(retrieved_chunks):
+        title = chunk.metadata.get("title", "?")
+        paperless_id = chunk.metadata.get("paperless_id")
+        context += f"[From {title}]\n{chunk.page_content}\n\n"
+        if i == 0 and paperless_id:
+            url = f"{paperless_url}/paperless/api/documents/{paperless_id}/preview/"
+            sources.append({"title": title, "url": url})
+
+    chat_history_str = ""
+    for m in chat_history_messages:
+        if isinstance(m, HumanMessage):
+            chat_history_str += f"User: {m.content}\n"
+        else:
+            chat_history_str += f"Assistant: {m.content}\n"
+
+    # Stage 3: Answer using the ORIGINAL question.
+    response = chain.invoke({
+        "context": context,
+        "chat_history": chat_history_str,
+        "question": question,
+    })
+    return response, sources, distilled
+
 chat_history_messages = []
 
+# ---------------------------------------------------------------------------
+# Pipeline selector - switch between "standard" and "distill" retrieval.
+#   "standard" -> ask()        (uses the user's raw question for retrieval)
+#   "distill"  -> ask_distill() (LLM distills to keywords for retrieval)
+# ---------------------------------------------------------------------------
+PIPELINE = "distill"
+
 print("\n")
-print("Hello! I'm HomeDoc, your home documents assistant. Ask me anything about your indexed documents.\n")
+print(f"Hello! I'm HomeDoc, your home documents assistant. (pipeline: {PIPELINE})")
+print("Ask me anything about your indexed documents.\n")
 print("Type 'exit' to quit.\n")
 
 while True:
@@ -121,7 +175,11 @@ while True:
     if not question.strip():
         continue
 
-    answer, sources = ask(question, chat_history_messages)
+    if PIPELINE == "distill":
+        answer, sources, distilled = ask_distill(question, chat_history_messages)
+        print(f"\n[distilled query] {distilled}\n")
+    else:
+        answer, sources = ask(question, chat_history_messages)
 
     chat_history_messages.append(HumanMessage(content=question))
     chat_history_messages.append(AIMessage(content=answer))

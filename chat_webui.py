@@ -63,6 +63,17 @@ prompt = ChatPromptTemplate.from_messages([
 
 chain = prompt | llm | StrOutputParser()
 
+# ---------------------------------------------------------------------------
+# Query distillation prompt (used by the "distill" pipeline below).
+# Extracts only the key nouns/verbs relevant for semantic search, dropping
+# conversational filler ("what was the name of", "can you tell me", etc).
+# ---------------------------------------------------------------------------
+distill_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Extract only the key nouns and verbs from the user's question that are relevant for semantic document search. Remove conversational filler, question words, and pronouns. Return ONLY the keywords as a short phrase, nothing else."),
+    ("human", "{question}"),
+])
+distill_chain = distill_prompt | llm | StrOutputParser()
+
 
 def ask(question, chat_history_messages):
     # Use the history-aware retriever: it rewrites the follow-up using history,
@@ -99,8 +110,55 @@ def ask(question, chat_history_messages):
     return response, sources
 
 
+def ask_distill(question, chat_history_messages):
+    # Stage 1: Distill the question to keywords for retrieval.
+    distilled = distill_chain.invoke({"question": question}).strip()
+    print(f"[distill] '{question}' -> '{distilled}'")  # debug to terminal logs
+
+    # Stage 2: Retrieve using the distilled query (history-aware rewriter still
+    # runs on top of it so follow-ups like "yes what about that one" work).
+    retrieved_chunks = history_aware_retriever.invoke({
+        "input": distilled,
+        "chat_history": chat_history_messages,
+    })
+
+    context = ""
+    sources = []  # will hold only the top (most relevant) source link
+    for i, chunk in enumerate(retrieved_chunks):
+        title = chunk.metadata.get("title", "?")
+        paperless_id = chunk.metadata.get("paperless_id")
+        context += f"[From {title}]\n{chunk.page_content}\n\n"
+        if i == 0 and paperless_id:
+            url = f"{paperless_url}/paperless/api/documents/{paperless_id}/preview/"
+            sources.append({"title": title, "url": url})
+
+    chat_history_str = ""
+    for m in chat_history_messages:
+        if isinstance(m, HumanMessage):
+            chat_history_str += f"User: {m.content}\n"
+        else:
+            chat_history_str += f"Assistant: {m.content}\n"
+
+    # Stage 3: Generate the answer using the ORIGINAL question (so the LLM
+    # understands full intent) plus the retrieved context.
+    response = chain.invoke({
+        "context": context,
+        "chat_history": chat_history_str,
+        "question": question,
+    })
+    return response, sources, distilled
+
+
+# ---------------------------------------------------------------------------
+# Pipeline selector - switch between "standard" and "distill" retrieval.
+#   "standard" -> ask()              (uses the user's raw question for retrieval)
+#   "distill"  -> ask_distill()       (LLM distills to keywords for retrieval)
+# ---------------------------------------------------------------------------
+PIPELINE = "distill"
+
 # Streamlit UI
 st.title("HomeDoc - Home Documents Assistant")
+st.caption(f"Pipeline: {PIPELINE}")
 st.caption("Ask questions about your indexed personal documents (statements, forms, receipts, etc).")
 
 if "messages" not in st.session_state:
@@ -125,7 +183,12 @@ if user_input := st.chat_input("Ask a question about your home documents..."):
 
     with st.chat_message("assistant"):
         with st.spinner("HomeDoc is thinking..."):
-            answer, sources = ask(user_input, chat_history_messages)
+            if PIPELINE == "distill":
+                answer, sources, distilled = ask_distill(user_input, chat_history_messages)
+                # Show what the query was distilled to (helps you compare pipelines)
+                st.caption(f"Distilled query: {distilled}")
+            else:
+                answer, sources = ask(user_input, chat_history_messages)
         st.markdown(answer)
         if sources:
             st.caption("Source:")
