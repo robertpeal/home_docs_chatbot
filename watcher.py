@@ -67,8 +67,8 @@ embeddings = OllamaEmbeddings(
 
 # Text splitter - large chunks so short docs fit in 1 chunk entirely,
 # while long docs (e.g. 100-page manuals) are split into a few large sections.
-# 30000 chars is roughly 5000-7500 words, safe for bge-m3 and LLM context windows.
-splitter = RecursiveCharacterTextSplitter(chunk_size=30000, chunk_overlap=1000)
+# 12000 chars is roughly 3000 tokens, safely under bge-m3's 8192 token limit.
+splitter = RecursiveCharacterTextSplitter(chunk_size=12000, chunk_overlap=500)
 
 
 # %%
