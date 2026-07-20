@@ -67,8 +67,8 @@ embeddings = OllamaEmbeddings(
 
 # Text splitter - large chunks so short docs fit in 1 chunk entirely,
 # while long docs (e.g. 100-page manuals) are split into a few large sections.
-# 12000 chars is roughly 3000 tokens, safely under bge-m3's 8192 token limit.
-splitter = RecursiveCharacterTextSplitter(chunk_size=12000, chunk_overlap=500)
+# 20000 chars is roughly 5000 tokens, safely under bge-m3's 8192 token limit.
+splitter = RecursiveCharacterTextSplitter(chunk_size=12000, chunk_overlap=1000)
 
 
 # %%

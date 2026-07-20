@@ -56,7 +56,7 @@ rewrite_prompt = ChatPromptTemplate.from_messages([
 history_aware_retriever = create_history_aware_retriever(llm, retriever, rewrite_prompt)
 
 prompt = ChatPromptTemplate.from_messages([
-    ("system", "Your name is HomeDoc. You are a helpful assistant that answers questions about the user's personal home documents (statements, forms, receipts, manuals, etc). Answer ONLY using the provided context. Be friendly and polite. Do not greet the user. Do not start your answer with phrases like 'Based on the provided context' or 'According to the context' — answer directly. Cite the document title where the answer was found. If the answer cannot be found in the context, say: \"I am unable to answer that question\". Finish the answer by suggesting follow up questions based on the content."),
+    ("system", "Your name is HomeDoc. You are a helpful assistant that answers questions about the user's personal home documents (statements, forms, receipts, manuals, etc). Answer ONLY using the provided context. Be friendly and polite. Do not greet the user. Do not start your answer with phrases like 'Based on the provided context' or 'According to the context' — answer directly. Cite the document title where the answer was found. If the answer cannot be found in the context, say: \"I am unable to answer that question\". Finish the answer by suggesting 2 to 3 follow up questions based on the content. Format the follow-up questions as a numbered list (e.g., 1. Question one? 2. Question two?)."),
     ("system", "Chat History: {chat_history}"),
     ("human", "Context: {context}\n\nQuestion: {question}"),
 ])
@@ -75,6 +75,18 @@ distill_prompt = ChatPromptTemplate.from_messages([
 distill_chain = distill_prompt | llm | StrOutputParser()
 
 
+def filter_chunks_by_doc_id(retrieved_chunks):
+    """Keep only chunks that share the paperless_id of the top (most relevant) chunk."""
+    if not retrieved_chunks:
+        return []
+    
+    top_doc_id = retrieved_chunks[0].metadata.get("paperless_id")
+    if top_doc_id is None:
+        return retrieved_chunks  # fallback if metadata missing
+    
+    return [c for c in retrieved_chunks if c.metadata.get("paperless_id") == top_doc_id]
+
+
 def ask(question, chat_history_messages):
     # Use the history-aware retriever: it rewrites the follow-up using history,
     # then retrieves relevant chunks based on the rewritten question.
@@ -83,9 +95,12 @@ def ask(question, chat_history_messages):
         "chat_history": chat_history_messages,
     })
 
+    # FILTER: Only keep chunks from the same document as the top match
+    filtered_chunks = filter_chunks_by_doc_id(retrieved_chunks)
+
     context = ""
     sources = []  # will hold only the top (most relevant) source link
-    for i, chunk in enumerate(retrieved_chunks):
+    for i, chunk in enumerate(filtered_chunks):
         title = chunk.metadata.get("title", "?")
         paperless_id = chunk.metadata.get("paperless_id")
         context += f"[From {title}]\n{chunk.page_content}\n\n"
@@ -122,9 +137,12 @@ def ask_distill(question, chat_history_messages):
         "chat_history": chat_history_messages,
     })
 
+    # FILTER: Only keep chunks from the same document as the top match
+    filtered_chunks = filter_chunks_by_doc_id(retrieved_chunks)
+
     context = ""
     sources = []  # will hold only the top (most relevant) source link
-    for i, chunk in enumerate(retrieved_chunks):
+    for i, chunk in enumerate(filtered_chunks):
         title = chunk.metadata.get("title", "?")
         paperless_id = chunk.metadata.get("paperless_id")
         context += f"[From {title}]\n{chunk.page_content}\n\n"
@@ -164,12 +182,41 @@ st.caption("Ask questions about your indexed personal documents (statements, for
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
+# State to handle injected inputs (when a follow-up button is clicked)
+if "input_to_process" not in st.session_state:
+    st.session_state.input_to_process = None
+
+# Callback function for follow-up buttons
+def set_followup(q):
+    st.session_state.input_to_process = q
+
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
+        # Render source link if it exists in the state
+        if "sources" in msg and msg["sources"]:
+            st.caption("Source:")
+            for s in msg["sources"]:
+                st.markdown(f"- [{s['title']}]({s['url']})")
+        # Render follow-up buttons if they exist in the state
+        if "followups" in msg and msg["followups"]:
+            for i, q in enumerate(msg["followups"]):
+                st.button(q, key=f"hist_fu_{msg['id']}_{i}", on_click=set_followup, args=(q,))
 
-if user_input := st.chat_input("Ask a question about your home documents..."):
-    st.session_state.messages.append({"role": "user", "content": user_input})
+# Determine the input source: prioritize injected input (from clicked buttons)
+user_input = None
+if st.session_state.input_to_process:
+    user_input = st.session_state.input_to_process
+    st.session_state.input_to_process = None  # clear so it doesn't loop
+
+# ALWAYS render the chat input so it never disappears from the screen
+typed_input = st.chat_input("Ask a question about your home documents...")
+if typed_input and not user_input:
+    user_input = typed_input
+
+if user_input:
+    msg_id = len(st.session_state.messages)
+    st.session_state.messages.append({"role": "user", "content": user_input, "id": msg_id})
     with st.chat_message("user"):
         st.markdown(user_input)
 
@@ -185,14 +232,33 @@ if user_input := st.chat_input("Ask a question about your home documents..."):
         with st.spinner("HomeDoc is thinking..."):
             if PIPELINE == "distill":
                 answer, sources, distilled = ask_distill(user_input, chat_history_messages)
-                # Show what the query was distilled to (helps you compare pipelines)
                 st.caption(f"Distilled query: {distilled}")
             else:
                 answer, sources = ask(user_input, chat_history_messages)
         st.markdown(answer)
+        
+        # Extract follow-up questions (expects "1. Question?" format from the prompt)
+        import re
+        # Find lines starting with a number and a dot, capturing the question text
+        followups = re.findall(r'(?:^|\n)\s*\d+\.\s*([A-Z0-9].*\?)', answer)
+        # Clean up whitespace and limit to 3
+        followups = [f.strip() for f in followups][:3]
+
         if sources:
             st.caption("Source:")
             for s in sources:
                 st.markdown(f"- [{s['title']}]({s['url']})")
+                
+        if followups:
+            st.caption("Suggested follow-ups:")
+            for i, q in enumerate(followups):
+                st.button(q, key=f"new_fu_{msg_id}_{i}", on_click=set_followup, args=(q,))
 
-    st.session_state.messages.append({"role": "assistant", "content": answer})
+    # Save to session state (including sources and followups for re-rendering)
+    st.session_state.messages.append({
+        "role": "assistant", 
+        "content": answer, 
+        "id": msg_id + 1,
+        "sources": sources,
+        "followups": followups
+    })
