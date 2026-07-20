@@ -29,38 +29,43 @@ print()
 
 
 def run_query(query, k=5, use_mmr=False):
-    """Run a query against the retriever and print the results."""
-    # Configure the retriever
-    search_type = "mmr" if use_mmr else "similarity"
-    search_kwargs = {"k": k}
-    if use_mmr:
-        # MMR diversifies results - fetch more candidates then pick k diverse ones
-        search_kwargs["fetch_k"] = max(k * 4, 20)
-
-    retriever = vector_db.as_retriever(
-        search_type=search_type,
-        search_kwargs=search_kwargs,
-    )
-
-    # Retrieve chunks (no LLM involved!)
-    chunks = retriever.invoke(query)
-
+    """Run a query against the retriever and print the results with scores."""
     print(f"Query: {query!r}")
-    print(f"Search type: {search_type}, k={k}")
-    if use_mmr:
-        print(f"  (MMR fetch_k={search_kwargs['fetch_k']})")
-    print(f"Retrieved {len(chunks)} chunk(s)")
-    print("=" * 80)
 
-    for i, chunk in enumerate(chunks):
-        title = chunk.metadata.get("title", "?")
-        paperless_id = chunk.metadata.get("paperless_id", "?")
-        content_preview = chunk.page_content[:300].replace("\n", " ")
-        print(f"\n--- Chunk {i + 1} of {len(chunks)} ---")
-        print(f"Title:        {title}")
-        print(f"Paperless ID: {paperless_id}")
-        print(f"Content chars: {len(chunk.page_content)}")
-        print(f"Preview:      {content_preview}...")
+    if use_mmr:
+        # MMR doesn't expose scores easily via similarity_search_with_score,
+        # so we use the retriever interface for MMR.
+        search_kwargs = {"k": k, "fetch_k": max(k * 4, 20)}
+        retriever = vector_db.as_retriever(search_type="mmr", search_kwargs=search_kwargs)
+        chunks = retriever.invoke(query)
+        print(f"Search type: mmr, k={k}, fetch_k={search_kwargs['fetch_k']}")
+        print(f"(MMR doesn't expose raw scores - showing chunks only)")
+        print("=" * 80)
+        for i, chunk in enumerate(chunks):
+            title = chunk.metadata.get("title", "?")
+            paperless_id = chunk.metadata.get("paperless_id", "?")
+            content_preview = chunk.page_content[:300].replace("\n", " ")
+            print(f"\n--- Chunk {i + 1} of {len(chunks)} ---")
+            print(f"Title:        {title}")
+            print(f"Paperless ID: {paperless_id}")
+            print(f"Content chars: {len(chunk.page_content)}")
+            print(f"Preview:      {content_preview}...")
+    else:
+        # Use similarity_search_with_score to get L2 distances
+        results = vector_db.similarity_search_with_score(query, k=k)
+        print(f"Search type: similarity, k={k}")
+        print(f"(Scores are L2 distance - LOWER = more relevant)")
+        print("=" * 80)
+        for i, (chunk, score) in enumerate(results):
+            title = chunk.metadata.get("title", "?")
+            paperless_id = chunk.metadata.get("paperless_id", "?")
+            content_preview = chunk.page_content[:300].replace("\n", " ")
+            print(f"\n--- Chunk {i + 1} of {len(results)} ---")
+            print(f"Score (L2):   {score:.4f}")
+            print(f"Title:        {title}")
+            print(f"Paperless ID: {paperless_id}")
+            print(f"Content chars: {len(chunk.page_content)}")
+            print(f"Preview:      {content_preview}...")
 
     print("\n" + "=" * 80)
     print("Done. (No LLM was called.)")
