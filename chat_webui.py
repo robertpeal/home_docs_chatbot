@@ -154,7 +154,7 @@ def ask_distill(question, chat_history_messages):
 #   "standard" -> ask()              (uses the user's raw question for retrieval)
 #   "distill"  -> ask_distill()       (LLM distills to keywords for retrieval)
 # ---------------------------------------------------------------------------
-PIPELINE = "distill"
+PIPELINE = "standard"
 
 # Streamlit UI
 st.title("HomeDoc - Home Documents Assistant")

@@ -65,8 +65,10 @@ embeddings = OllamaEmbeddings(
     base_url=os.getenv("OLLAMA_URL"),
 )
 
-# Text splitter - shared between all processing calls
-splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+# Text splitter - large chunks so short docs fit in 1 chunk entirely,
+# while long docs (e.g. 100-page manuals) are split into a few large sections.
+# 30000 chars is roughly 5000-7500 words, safe for bge-m3 and LLM context windows.
+splitter = RecursiveCharacterTextSplitter(chunk_size=30000, chunk_overlap=1000)
 
 
 # %%
