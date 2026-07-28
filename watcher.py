@@ -19,11 +19,21 @@ poll_interval = int(os.getenv("POLL_INTERVAL", "600"))
 paperless_url = os.getenv("PAPERLESS_URL", "http://localhost:8000")
 paperless_token = os.getenv("PAPERLESS_API_TOKEN", "")
 
+# Pin the API version rather than riding the server's default. Paperless serves
+# its newest version when no Accept header is sent, so an upgrade could silently
+# change response shapes underneath us. v3.0 dropped everything below v9; v10 is
+# current. Bump deliberately after checking the API changelog.
+PAPERLESS_API_VERSION = os.getenv("PAPERLESS_API_VERSION", "10")
+
+
 # API helper
 def api_get(path, params=None):
     """Make an authenticated GET request to the paperless API."""
     url = f"{paperless_url}/api{path}"
-    headers = {"Authorization": f"Token {paperless_token}"}
+    headers = {
+        "Authorization": f"Token {paperless_token}",
+        "Accept": f"application/json; version={PAPERLESS_API_VERSION}",
+    }
     r = requests.get(url, headers=headers, params=params, timeout=30)
     r.raise_for_status()
     return r.json()

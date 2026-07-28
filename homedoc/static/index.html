@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16171a" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HomeDoc">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>HomeDoc</title>
+<style>
+  :root {
+    --bg: #f7f7f5;
+    --surface: #ffffff;
+    --surface-2: #eeeeea;
+    --text: #1e1f22;
+    --text-dim: #6b6d75;
+    --border: #e0e0da;
+    --accent: #3b6ea5;
+    --accent-soft: #e8f0f8;
+    --user-bg: #3b6ea5;
+    --user-text: #ffffff;
+    --danger: #b3413a;
+    --radius: 14px;
+    --header-h: 52px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16171a;
+      --surface: #1e2024;
+      --surface-2: #26282e;
+      --text: #e8e8ea;
+      --text-dim: #9a9da6;
+      --border: #303339;
+      --accent: #7aa9dd;
+      --accent-soft: #232c37;
+      --user-bg: #35507a;
+      --user-text: #f0f4fa;
+      --danger: #e08b85;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    height: 100%;
+    max-width: 100%;
+    /* Nothing should ever widen the page: the composer and header are sized to
+       the viewport, so a stray long token must scroll inside its own bubble. */
+    overflow-x: hidden;
+    overscroll-behavior: none;
+  }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Dynamic viewport units keep the composer visible when the mobile
+     keyboard opens; plain vh does not shrink and pushes it off-screen. */
+  #app { display: flex; flex-direction: column; height: 100dvh; }
+
+  /* ---- Header ---- */
+  header {
+    height: var(--header-h);
+    flex: 0 0 auto;
+    display: flex; align-items: center; gap: 4px;
+    padding: 0 6px;
+    padding-top: env(safe-area-inset-top);
+    height: calc(var(--header-h) + env(safe-area-inset-top));
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: relative; z-index: 30;
+  }
+  header h1 {
+    flex: 1; margin: 0;
+    font-size: 16px; font-weight: 600; letter-spacing: -0.01em;
+    text-align: center;
+  }
+  .icon-btn {
+    width: 44px; height: 44px;
+    display: grid; place-items: center;
+    background: none; border: 0; border-radius: 10px;
+    color: var(--text); cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .icon-btn:active { background: var(--surface-2); }
+  .icon-btn svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---- Drawer ---- */
+  #overlay {
+    position: fixed; inset: 0; z-index: 39;
+    background: rgba(0,0,0,.45);
+    opacity: 0; pointer-events: none; transition: opacity .22s;
+  }
+  #overlay.open { opacity: 1; pointer-events: auto; }
+  #drawer {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 40;
+    width: min(82vw, 300px);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    transform: translateX(-100%);
+    transition: transform .22s ease;
+    display: flex; flex-direction: column;
+    padding-top: env(safe-area-inset-top);
+  }
+  #drawer.open { transform: none; }
+  .drawer-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 10px 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .drawer-head span { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); }
+  #sessions { flex: 1; overflow-y: auto; padding: 8px; -webkit-overflow-scrolling: touch; }
+  .session {
+    display: flex; align-items: center; gap: 4px;
+    border-radius: 10px; margin-bottom: 2px;
+  }
+  .session.active { background: var(--accent-soft); }
+  .session button.title {
+    flex: 1; min-width: 0;
+    text-align: left; background: none; border: 0;
+    color: var(--text); font-size: 14.5px;
+    padding: 11px 10px; border-radius: 10px;
+    cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .session .del {
+    flex: 0 0 auto; width: 36px; height: 36px; margin-right: 4px;
+    display: grid; place-items: center;
+    background: none; border: 0; border-radius: 8px;
+    color: var(--text-dim); cursor: pointer; font-size: 15px;
+  }
+  .session .del:active { color: var(--danger); background: var(--surface-2); }
+  .empty-note { padding: 18px 14px; color: var(--text-dim); font-size: 14px; }
+
+  /* ---- Messages ---- */
+  #messages {
+    flex: 1 1 auto; overflow-y: auto;
+    padding: 16px 14px 8px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  .wrap { max-width: 780px; margin: 0 auto; }
+
+  .msg { margin-bottom: 18px; display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble {
+    max-width: 85%;
+    padding: 11px 14px;
+    border-radius: var(--radius);
+    /* Long tokens (account numbers, URLs) must wrap rather than force the
+       page to scroll sideways on a narrow screen. */
+    overflow-wrap: anywhere;
+  }
+  .msg.user .bubble {
+    background: var(--user-bg); color: var(--user-text);
+    border-bottom-right-radius: 5px;
+  }
+  .msg.bot .bubble {
+    background: var(--surface); border: 1px solid var(--border);
+    border-bottom-left-radius: 5px;
+    max-width: 100%;
+  }
+  .bubble a { color: var(--accent); }
+  .bubble code {
+    background: var(--surface-2); padding: 1px 5px;
+    border-radius: 5px; font-size: .9em;
+  }
+
+  .sources { margin-top: 12px; }
+  .sources-label {
+    font-size: 11px; font-weight: 600; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--text-dim); margin-bottom: 6px;
+  }
+  .source-card {
+    display: flex; align-items: center; gap: 9px;
+    padding: 10px 12px; margin-bottom: 6px;
+    background: var(--accent-soft);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text); text-decoration: none;
+    font-size: 14px; line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .source-card svg { flex: 0 0 auto; width: 16px; height: 16px; stroke: var(--accent); fill: none; stroke-width: 1.8; }
+  .source-card .arrow { margin-left: auto; color: var(--text-dim); }
+
+  .followups { margin-top: 12px; display: flex; flex-direction: column; gap: 7px; }
+  .chip {
+    /* Full-width rather than inline pills: long questions stay readable on a
+       narrow screen instead of wrapping into ragged fragments. */
+    text-align: left; width: 100%;
+    padding: 11px 13px;
+    background: var(--surface); color: var(--accent);
+    border: 1px solid var(--border); border-radius: 10px;
+    font-size: 14.5px; font-family: inherit; line-height: 1.4;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .chip:active { background: var(--surface-2); }
+
+  .thinking { display: flex; align-items: center; gap: 9px; color: var(--text-dim); font-size: 14.5px; }
+  .dots { display: inline-flex; gap: 3px; }
+  .dots i {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--text-dim); animation: blink 1.3s infinite;
+  }
+  .dots i:nth-child(2) { animation-delay: .18s; }
+  .dots i:nth-child(3) { animation-delay: .36s; }
+  @keyframes blink { 0%,60%,100% { opacity: .25 } 30% { opacity: 1 } }
+
+  .welcome { text-align: center; color: var(--text-dim); padding: 12vh 20px; }
+  .welcome h2 { color: var(--text); font-size: 20px; margin: 0 0 6px; }
+  .welcome p { margin: 0; font-size: 15px; }
+
+  .error {
+    background: var(--surface); border: 1px solid var(--danger);
+    color: var(--danger); border-radius: var(--radius);
+    padding: 11px 14px; font-size: 14.5px;
+  }
+
+  /* ---- Composer ---- */
+  #composer {
+    flex: 0 0 auto;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    padding: 9px 10px calc(9px + env(safe-area-inset-bottom));
+  }
+  .composer-inner { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
+  #input {
+    flex: 1; resize: none;
+    max-height: 140px;
+    padding: 11px 13px;
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px;
+    /* Must stay >=16px or iOS Safari zooms the viewport on focus. Set as
+       longhand: the `font` shorthand rejects `inherit` as a family, which
+       voids the whole declaration and drops the size back to the ~13px
+       textarea default - which is what triggers the zoom. */
+    font-family: inherit;
+    font-size: 16px;
+    line-height: 1.4;
+    outline: none;
+  }
+  #input:focus { border-color: var(--accent); }
+  #send {
+    flex: 0 0 auto; width: 44px; height: 44px;
+    display: grid; place-items: center;
+    background: var(--accent); color: #fff;
+    border: 0; border-radius: 12px; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #send:disabled { opacity: .4; cursor: default; }
+  #send svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  @media (min-width: 900px) {
+    #drawer { transform: none; }
+    #overlay { display: none; }
+    #app { margin-left: 300px; }
+    header { justify-content: flex-start; }
+    header h1 { text-align: left; padding-left: 8px; }
+    #menu-btn { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="overlay"></div>
+
+<aside id="drawer">
+  <div class="drawer-head">
+    <span>Chats</span>
+    <button class="icon-btn" id="new-chat" title="New chat" aria-label="New chat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </div>
+  <div id="sessions"></div>
+</aside>
+
+<div id="app">
+  <header>
+    <button class="icon-btn" id="menu-btn" aria-label="Chats">
+      <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    <h1>HomeDoc</h1>
+    <button class="icon-btn" id="new-chat-2" aria-label="New chat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </header>
+
+  <main id="messages">
+    <div class="wrap" id="msg-list"></div>
+  </main>
+
+  <div id="composer">
+    <div class="composer-inner">
+      <textarea id="input" rows="1" placeholder="Ask about your documents..." enterkeyhint="send"></textarea>
+      <button id="send" aria-label="Send">
+        <svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const list = $('#msg-list');
+
+let history = [];        // [{role, content}] sent back as conversation context
+let sessionId = null;    // server-side session, created on first message
+let busy = false;
+
+// ---- API key (only needed when HOMEDOC_API_KEY is set on the server) ----
+let apiKey = localStorage.getItem('homedoc_key') || '';
+function headers() {
+  const h = { 'Content-Type': 'application/json' };
+  if (apiKey) h['Authorization'] = 'Bearer ' + apiKey;
+  return h;
+}
+async function promptForKey() {
+  const k = prompt('This HomeDoc server requires an API key:');
+  if (k) { apiKey = k.trim(); localStorage.setItem('homedoc_key', apiKey); return true; }
+  return false;
+}
+
+// ---- Rendering ----
+function esc(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// Deliberately minimal: the model emits bold, inline code, links and line
+// breaks. A full markdown library would be a dependency for no extra benefit.
+function md(s) {
+  let h = esc(s);
+  h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  h = h.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  h = h.replace(/`([^`]+)`/g, '<code>$1</code>');
+  return h.replace(/\n/g, '<br>');
+}
+
+// The model repeats its follow-ups inside the prose. They are rendered as
+// buttons below, so strip them from the text to avoid showing each one twice.
+function stripFollowups(text, followups) {
+  let out = text;
+  for (const q of (followups || [])) {
+    const rx = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp('\\s*\\d+\\.\\s*' + rx, 'g'), '');
+  }
+  // Drop a now-dangling lead-in such as "You might also want to ask:".
+  return out.replace(/\n[^\n]*:\s*$/, '').trim();
+}
+
+function scrollDown() { $('#messages').scrollTop = $('#messages').scrollHeight; }
+
+function addUser(text) {
+  const el = document.createElement('div');
+  el.className = 'msg user';
+  el.innerHTML = `<div class="bubble"></div>`;
+  el.querySelector('.bubble').textContent = text;
+  list.appendChild(el);
+  scrollDown();
+}
+
+function addBot() {
+  const el = document.createElement('div');
+  el.className = 'msg bot';
+  el.innerHTML = `<div class="bubble">
+      <div class="thinking"><span class="dots"><i></i><i></i><i></i></span><span class="status">Searching your documents...</span></div>
+      <div class="body" hidden></div>
+      <div class="extras"></div>
+    </div>`;
+  list.appendChild(el);
+  scrollDown();
+  return el;
+}
+
+function renderExtras(container, sources, followups) {
+  container.innerHTML = '';
+  if (sources && sources.length) {
+    const box = document.createElement('div');
+    box.className = 'sources';
+    box.innerHTML = '<div class="sources-label">Source</div>';
+    for (const s of sources) {
+      const a = document.createElement('a');
+      a.className = 'source-card';
+      a.href = s.url; a.target = '_blank'; a.rel = 'noopener';
+      a.innerHTML = `<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                     <span class="label"></span><span class="arrow">&rsaquo;</span>`;
+      a.querySelector('.label').textContent = s.title;
+      box.appendChild(a);
+    }
+    container.appendChild(box);
+  }
+  if (followups && followups.length) {
+    const box = document.createElement('div');
+    box.className = 'followups';
+    for (const q of followups) {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = q;
+      b.onclick = () => { if (!busy) send(q); };
+      box.appendChild(b);
+    }
+    container.appendChild(box);
+  }
+}
+
+// ---- Sessions ----
+async function loadSessions() {
+  try {
+    const r = await fetch('/api/sessions', { headers: headers() });
+    if (r.status === 401) { if (await promptForKey()) return loadSessions(); return; }
+    const rows = await r.json();
+    const box = $('#sessions');
+    box.innerHTML = '';
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty-note">No saved chats yet.</div>';
+      return;
+    }
+    for (const s of rows) {
+      const el = document.createElement('div');
+      el.className = 'session' + (s.id === sessionId ? ' active' : '');
+      el.innerHTML = `<button class="title"></button><button class="del" aria-label="Delete chat">&#10005;</button>`;
+      el.querySelector('.title').textContent = s.title || `Chat ${s.id}`;
+      el.querySelector('.title').onclick = () => openSession(s.id);
+      el.querySelector('.del').onclick = async (e) => {
+        e.stopPropagation();
+        if (!confirm('Delete this chat?')) return;
+        await fetch('/api/sessions/' + s.id, { method: 'DELETE', headers: headers() });
+        if (s.id === sessionId) newChat();
+        loadSessions();
+      };
+      box.appendChild(el);
+    }
+  } catch (e) { /* sidebar is non-critical; leave it as-is on failure */ }
+}
+
+async function openSession(id) {
+  const r = await fetch('/api/sessions/' + id, { headers: headers() });
+  const msgs = await r.json();
+  sessionId = id;
+  history = msgs.map(m => ({ role: m.role, content: m.content }));
+  list.innerHTML = '';
+  for (const m of msgs) {
+    if (m.role === 'user') { addUser(m.content); continue; }
+    const el = addBot();
+    el.querySelector('.thinking').remove();
+    const body = el.querySelector('.body');
+    body.hidden = false;
+    body.innerHTML = md(stripFollowups(m.content, m.followups));
+    renderExtras(el.querySelector('.extras'), m.sources, m.followups);
+  }
+  closeDrawer();
+  loadSessions();
+  scrollDown();
+}
+
+function newChat() {
+  sessionId = null;
+  history = [];
+  list.innerHTML = `<div class="welcome"><h2>HomeDoc</h2><p>Ask a question about your documents.</p></div>`;
+  closeDrawer();
+  loadSessions();
+}
+
+// ---- Ask ----
+async function send(text) {
+  text = (text || $('#input').value).trim();
+  if (!text || busy) return;
+
+  busy = true;
+  $('#send').disabled = true;
+  $('#input').value = '';
+  $('#input').style.height = 'auto';
+
+  const welcome = list.querySelector('.welcome');
+  if (welcome) welcome.remove();
+
+  addUser(text);
+  const el = addBot();
+  const thinking = el.querySelector('.thinking');
+  const status = el.querySelector('.status');
+  const body = el.querySelector('.body');
+
+  if (sessionId === null) {
+    try {
+      const r = await fetch('/api/sessions', { method: 'POST', headers: headers() });
+      if (r.status === 401) {
+        if (await promptForKey()) { busy = false; $('#send').disabled = false; return send(text); }
+        throw new Error('An API key is required.');
+      }
+      sessionId = (await r.json()).id;
+    } catch (e) {
+      thinking.remove();
+      body.hidden = false;
+      body.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+      busy = false; $('#send').disabled = false;
+      return;
+    }
+  }
+
+  const sent = history.slice();
+  let answer = '', sources = [], followups = [];
+
+  try {
+    const res = await fetch('/api/ask/stream', {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ question: text, history: sent, session_id: sessionId }),
+    });
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();                      // keep the partial trailing line
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const raw = line.slice(6);
+        if (raw === '[DONE]') continue;
+        const ev = JSON.parse(raw);
+
+        if (ev.type === 'meta') {
+          const n = (ev.documents || []).length;
+          status.textContent = n ? `Reading ${n} document${n > 1 ? 's' : ''}...` : 'Thinking...';
+        } else if (ev.type === 'token') {
+          if (!answer) { thinking.remove(); body.hidden = false; }
+          answer += ev.text;
+          body.innerHTML = md(answer);
+          scrollDown();
+        } else if (ev.type === 'done') {
+          answer = ev.answer;
+          sources = ev.sources || [];
+          followups = ev.followups || [];
+        }
+      }
+    }
+
+    if (thinking.isConnected) { thinking.remove(); body.hidden = false; }
+    body.innerHTML = md(stripFollowups(answer, followups));
+    renderExtras(el.querySelector('.extras'), sources, followups);
+    scrollDown();
+
+    history.push({ role: 'user', content: text });
+    history.push({ role: 'assistant', content: answer });
+
+    // Name the chat once there is an exchange to summarise.
+    if (history.length === 2) {
+      fetch('/api/sessions/title', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ session_id: sessionId, question: text, answer }),
+      }).then(loadSessions).catch(() => {});
+    } else {
+      loadSessions();
+    }
+  } catch (e) {
+    if (thinking.isConnected) { thinking.remove(); body.hidden = false; }
+    body.innerHTML = `<div class="error">Could not reach HomeDoc: ${esc(e.message)}</div>`;
+  } finally {
+    busy = false;
+    $('#send').disabled = false;
+  }
+}
+
+// ---- Drawer ----
+function openDrawer() { $('#drawer').classList.add('open'); $('#overlay').classList.add('open'); }
+function closeDrawer() { $('#drawer').classList.remove('open'); $('#overlay').classList.remove('open'); }
+$('#menu-btn').onclick = openDrawer;
+$('#overlay').onclick = closeDrawer;
+$('#new-chat').onclick = newChat;
+$('#new-chat-2').onclick = newChat;
+
+// ---- Composer ----
+const input = $('#input');
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+});
+input.addEventListener('keydown', (e) => {
+  // Enter sends on a physical keyboard; Shift+Enter makes a newline. On touch
+  // devices Enter should insert a newline and the button sends.
+  if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) {
+    e.preventDefault();
+    send();
+  }
+});
+$('#send').onclick = () => send();
+
+newChat();
+loadSessions();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>

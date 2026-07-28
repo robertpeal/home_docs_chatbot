@@ -1,4 +1,6 @@
 streamlit
+fastapi
+uvicorn[standard]
 langchain-community
 langchain-ollama
 langchain-openai
