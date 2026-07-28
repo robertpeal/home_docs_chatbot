@@ -75,10 +75,24 @@ embeddings = OllamaEmbeddings(
     base_url=os.getenv("OLLAMA_URL"),
 )
 
-# Text splitter - large chunks so short docs fit in 1 chunk entirely,
-# while long docs (e.g. 100-page manuals) are split into a few large sections.
-# 20000 chars is roughly 5000 tokens, safely under bge-m3's 8192 token limit.
-splitter = RecursiveCharacterTextSplitter(chunk_size=12000, chunk_overlap=1000)
+# Text splitter - large chunks so short docs fit in 1 chunk entirely, while long
+# docs (e.g. 100-page manuals) are split into a few large sections.
+#
+# The ceiling is Ollama's embedding batch size, NOT bge-m3's context window.
+# Raising num_ctx does not move it. Anything past the cap is silently dropped:
+# the text still reaches the LLM if its chunk is retrieved, but never influenced
+# the vector, so the chunk cannot be found by anything only in its tail.
+#
+# The cap is per-host (measured: 2,048 tokens on one instance, 4,096 on another)
+# and chars-per-token varies 2.4-8.5x across real documents - OCR'd statements
+# full of account numbers are far denser than prose. Run check_embed_limit.py
+# against the host that does the embedding and size accordingly.
+#
+# 8000 chars at the densest observed ratio (2.36) is ~3,390 tokens, inside a
+# 4,096-token cap with headroom.
+chunk_size = int(os.getenv("CHUNK_SIZE", "8000"))
+chunk_overlap = int(os.getenv("CHUNK_OVERLAP", "800"))
+splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
 
 # %%
