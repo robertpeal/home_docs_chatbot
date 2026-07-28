@@ -11,9 +11,16 @@ Usage:
 """
 import argparse
 import statistics
+import sys
 import time
+from pathlib import Path
 
-from homedoc import core
+# Running a script puts its own directory on sys.path, not the repo root, so
+# `homedoc` would not resolve. Run from the repo root: core.py's EMBED_DB
+# default ("documents_db") is a relative path.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from homedoc import core  # noqa: E402
 
 QUESTIONS = [
     "What was the Namecheap order total?",
