@@ -6,8 +6,11 @@
 #   sudo systemctl enable --now home-docs-api
 #   journalctl -u home-docs-api -f
 #
-# Set User and WorkingDirectory to match the existing services - copy them from
+# Check the paths below against the host before starting - copy them from
 #   systemctl cat home-docs-watcher
+# A wrong ExecStart path fails with status=203/EXEC and no Python traceback,
+# because systemd cannot execute the binary at all.
+#
 # WorkingDirectory matters more than usual here: load_dotenv() finds .env
 # relative to it, and EMBED_DB defaults to the relative path "documents_db".
 
