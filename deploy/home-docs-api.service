@@ -1,0 +1,40 @@
+# HomeDoc API + web UI (serves both from one process).
+#
+# Install:
+#   sudo cp deploy/home-docs-api.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now home-docs-api
+#   journalctl -u home-docs-api -f
+#
+# Set User and WorkingDirectory to match the existing services - copy them from
+#   systemctl cat home-docs-watcher
+# WorkingDirectory matters more than usual here: load_dotenv() finds .env
+# relative to it, and EMBED_DB defaults to the relative path "documents_db".
+
+[Unit]
+Description=HomeDoc API and web UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/home_llm_chatbot
+ExecStart=/root/home_llm_chatbot/venv/bin/uvicorn homedoc.api:app --host 0.0.0.0 --port 8100
+
+# Single worker on purpose: each worker would load its own copy of the FAISS
+# index into memory. Endpoints are sync, so Starlette already runs them in a
+# threadpool and concurrent requests are handled without extra workers.
+
+Restart=always
+RestartSec=5
+
+# Unbuffered so print() reaches journald immediately rather than sitting in a
+# pipe buffer until the process exits.
+Environment=PYTHONUNBUFFERED=1
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
