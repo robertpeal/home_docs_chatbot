@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -58,12 +59,48 @@ elif provider == "OPENAI":
 else:
     raise ValueError(f"Unknown provider: {provider}")
 
-if Path(embed_db + "/index.faiss").is_file():
+# --- Vector store ----------------------------------------------------------
+# The index is a file on disk that the watcher rewrites whenever it ingests a
+# document. This is a long-running process, so holding the copy loaded at
+# startup would make everything ingested afterwards invisible until a restart.
+# Reload when the file's mtime changes - one stat() per query, versus a reload
+# that takes as long as reading the whole index.
+_index_path = Path(embed_db) / "index.faiss"
+_db_lock = threading.Lock()
+_index_mtime = None
+vector_db = None
+
+
+def _reload_vector_db():
+    global vector_db, _index_mtime
     vector_db = FAISS.load_local(embed_db, embeddings, allow_dangerous_deserialization=True)
-else:
+    _index_mtime = _index_path.stat().st_mtime
+    return vector_db
+
+
+def get_vector_db():
+    """Return the index, reloading it first if the watcher has written a newer one."""
+    global _index_mtime
+    try:
+        mtime = _index_path.stat().st_mtime
+    except FileNotFoundError:
+        return vector_db          # mid-write; keep serving the copy we have
+
+    if mtime != _index_mtime:
+        with _db_lock:
+            # Re-check inside the lock: endpoints run in a threadpool, so
+            # concurrent requests would otherwise each trigger their own reload.
+            if mtime != _index_mtime:
+                _reload_vector_db()
+                print(f"[core] reloaded index ({vector_db.index.ntotal} vectors)")
+    return vector_db
+
+
+if not _index_path.is_file():
     raise FileNotFoundError(
         f"Vector DB not found at {embed_db}/index.faiss. Run watcher.py first to build it."
     )
+_reload_vector_db()
 
 
 # --- Prompts ---------------------------------------------------------------
@@ -99,7 +136,7 @@ def retrieve_with_score_filter(query, k=None, gap_threshold=None):
     k = RETRIEVAL_K if k is None else k
     gap_threshold = GAP_THRESHOLD if gap_threshold is None else gap_threshold
 
-    results = vector_db.similarity_search_with_score(query, k=k)
+    results = get_vector_db().similarity_search_with_score(query, k=k)
     if not results:
         return []
 

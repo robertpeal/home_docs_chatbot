@@ -239,7 +239,7 @@ def health():
         "status": "ok",
         "provider": core.provider,
         "pipeline": core.PIPELINE,
-        "vectors": core.vector_db.index.ntotal,
+        "vectors": core.get_vector_db().index.ntotal,
         "chat_model": getattr(core.llm, "model", None),
         "chat_url": core.ollama_chat_url,
         "embed_url": core.ollama_embed_url,
