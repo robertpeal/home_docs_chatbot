@@ -3,4 +3,4 @@ documents_db/
 .env
 __pycache__/
 *.pyc
-status.md
+status.md.DS_Store
